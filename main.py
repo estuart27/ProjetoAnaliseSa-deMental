@@ -4,12 +4,13 @@ import secrets
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from telegram import Update
 
+import auth
 import bot
 import config
 import database
@@ -25,6 +26,13 @@ async def lifespan(app: FastAPI):
     if not config.TELEGRAM_BOT_TOKEN:
         raise RuntimeError("Defina TELEGRAM_BOT_TOKEN no .env")
     database.init_db()
+    if not database.contar_usuarios():
+        if config.DASHBOARD_KEY:
+            database.criar_usuario(config.DASHBOARD_USER, "", auth.hash_senha(config.DASHBOARD_KEY), "paciente")
+            log.info("Usuário '%s' criado a partir do .env. Troque a senha com: python usuarios.py senha %s",
+                     config.DASHBOARD_USER, config.DASHBOARD_USER)
+        else:
+            log.warning("Nenhum usuário no painel. Defina DASHBOARD_USER/DASHBOARD_KEY no .env ou rode: python usuarios.py criar <usuario>")
 
     ptb = bot.build_application()
     app.state.ptb = ptb
@@ -80,11 +88,21 @@ class EventoIn(BaseModel):
     categoria: Literal["conquista", "dificil", "saude", "relacionamento", "trabalho", "geral"] = "geral"
 
 
-def _checar_chave(key: str):
-    if not config.DASHBOARD_KEY:
-        raise HTTPException(503, "Defina DASHBOARD_KEY no .env")
-    if not secrets.compare_digest(key.encode(), config.DASHBOARD_KEY.encode()):
-        raise HTTPException(401, "Chave inválida")
+def _usuario(request: Request):
+    uid = auth.ler_token(request.cookies.get(auth.COOKIE))
+    return database.get_usuario(uid) if uid else None
+
+
+def exigir_login(request: Request) -> dict:
+    u = _usuario(request)
+    if not u:
+        raise HTTPException(401, "Faça login")
+    return u
+
+
+class LoginIn(BaseModel):
+    usuario: str = Field(min_length=1, max_length=60)
+    senha: str = Field(min_length=1, max_length=200)
 
 
 def _sync(request: Request):
@@ -115,40 +133,80 @@ async def telegram_webhook(request: Request):
     return {"ok": True}
 
 
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+@app.get("/")
+async def raiz(request: Request):
+    return RedirectResponse("/dashboard" if _usuario(request) else "/login", 303)
+
+
+@app.get("/login")
+async def pagina_login(request: Request):
+    if _usuario(request):
+        return RedirectResponse("/dashboard", 303)
+    return FileResponse(config.BASE_DIR / "templates" / "login.html", headers=NO_STORE)
+
+
+@app.post("/api/login")
+async def api_login(dados: LoginIn, request: Request):
+    ip = request.client.host if request.client else "?"
+    if auth.bloqueado(ip):
+        raise HTTPException(429, "Muitas tentativas. Aguarde alguns minutos e tente de novo.")
+    u = database.get_usuario_por_nome(dados.usuario)
+    if not auth.conferir_ou_falso(dados.senha, u["senha_hash"] if u else None):
+        auth.registrar_falha(ip)
+        raise HTTPException(401, "Usuário ou senha incorretos")
+    auth.limpar_falhas(ip)
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(auth.COOKIE, auth.criar_token(u["id"]), max_age=auth.DURACAO, httponly=True,
+                    samesite="lax", secure=config.COOKIE_SECURE, path="/")
+    return resp
+
+
+@app.post("/api/logout")
+async def api_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE, path="/")
+    return resp
+
+
+@app.get("/api/eu")
+async def api_eu(u: dict = Depends(exigir_login)):
+    return {"usuario": u["usuario"], "nome": u["nome"], "papel": u["papel"]}
+
+
 @app.get("/dashboard")
-async def dashboard(key: str = ""):
-    _checar_chave(key)
-    return FileResponse(config.BASE_DIR / "templates" / "dashboard.html")
+async def dashboard(request: Request):
+    # ?demo mostra o painel com dados de exemplo (a página em si não tem dado nenhum)
+    if not _usuario(request) and "demo" not in request.query_params:
+        return RedirectResponse("/login", 303)
+    return FileResponse(config.BASE_DIR / "templates" / "dashboard.html", headers=NO_STORE)
 
 
 @app.get("/api/dados")
-async def api_dados(key: str = "", dias: int = 14):
-    _checar_chave(key)
+async def api_dados(dias: int = 14, _: dict = Depends(exigir_login)):
     return database.get_serie(max(1, min(dias, 90)))
 
 
 @app.get("/api/streak")
-async def api_streak(key: str = ""):
-    _checar_chave(key)
+async def api_streak(_: dict = Depends(exigir_login)):
     return database.streak("pornografia")
 
 
 @app.get("/api/habitos")
-async def api_habitos(key: str = "", dias: int = 30):
-    _checar_chave(key)
+async def api_habitos(dias: int = 30, _: dict = Depends(exigir_login)):
     return database.habitos_resumo(max(1, min(dias, 90)))
 
 
 # ---------- lembretes ----------
 @app.get("/api/lembretes")
-async def api_lembretes(key: str = ""):
-    _checar_chave(key)
+async def api_lembretes(_: dict = Depends(exigir_login)):
     return database.listar_lembretes()
 
 
 @app.post("/api/lembretes")
-async def api_criar_lembrete(l: LembreteIn, request: Request, key: str = ""):
-    _checar_chave(key)
+async def api_criar_lembrete(l: LembreteIn, request: Request, _: dict = Depends(exigir_login)):
     if l.tipo == "semanal" and not l.dias:
         raise HTTPException(422, "Escolha ao menos um dia da semana")
     lid = database.add_lembrete(l.titulo, l.mensagem, l.categoria, l.tipo, l.dias, l.horario)
@@ -157,16 +215,14 @@ async def api_criar_lembrete(l: LembreteIn, request: Request, key: str = ""):
 
 
 @app.post("/api/lembretes/{lid}/toggle")
-async def api_toggle_lembrete(lid: int, request: Request, key: str = ""):
-    _checar_chave(key)
+async def api_toggle_lembrete(lid: int, request: Request, _: dict = Depends(exigir_login)):
     database.toggle_lembrete(lid)
     _sync(request)
     return {"ok": True}
 
 
 @app.delete("/api/lembretes/{lid}")
-async def api_del_lembrete(lid: int, request: Request, key: str = ""):
-    _checar_chave(key)
+async def api_del_lembrete(lid: int, request: Request, _: dict = Depends(exigir_login)):
     database.del_lembrete(lid)
     _sync(request)
     return {"ok": True}
@@ -174,19 +230,16 @@ async def api_del_lembrete(lid: int, request: Request, key: str = ""):
 
 # ---------- linha do tempo ----------
 @app.get("/api/eventos")
-async def api_eventos(key: str = "", dias: int = 90):
-    _checar_chave(key)
+async def api_eventos(dias: int = 90, _: dict = Depends(exigir_login)):
     return database.listar_eventos(max(1, min(dias, 365)))
 
 
 @app.post("/api/eventos")
-async def api_criar_evento(e: EventoIn, key: str = ""):
-    _checar_chave(key)
+async def api_criar_evento(e: EventoIn, _: dict = Depends(exigir_login)):
     return {"id": database.add_evento(e.data.isoformat(), e.titulo, e.descricao, e.categoria)}
 
 
 @app.delete("/api/eventos/{eid}")
-async def api_del_evento(eid: int, key: str = ""):
-    _checar_chave(key)
+async def api_del_evento(eid: int, _: dict = Depends(exigir_login)):
     database.del_evento(eid)
     return {"ok": True}

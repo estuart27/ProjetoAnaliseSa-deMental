@@ -1,3 +1,4 @@
+import hashlib
 import os
 from pathlib import Path
 
@@ -9,8 +10,12 @@ load_dotenv(BASE_DIR / ".env")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 OWNER_CHAT_ID = int(os.getenv("OWNER_CHAT_ID", "0") or 0)
 
-DASHBOARD_KEY = os.getenv("DASHBOARD_KEY", "")
+DASHBOARD_USER = os.getenv("DASHBOARD_USER", "eu")   # usuário criado na 1ª execução
+DASHBOARD_KEY = os.getenv("DASHBOARD_KEY", "")       # senha inicial (só usada para criar o 1º usuário)
+# chave que assina o cookie de login; se não definir, deriva do token do bot
+SESSION_SECRET = os.getenv("SESSION_SECRET") or hashlib.sha256(("sessao:" + TELEGRAM_BOT_TOKEN).encode()).hexdigest()
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
+COOKIE_SECURE = PUBLIC_URL.startswith("https")
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")

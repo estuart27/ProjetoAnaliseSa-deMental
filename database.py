@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS registros (
     tempo_tela_min    INTEGER,
     relato_livre      TEXT
 );
+CREATE TABLE IF NOT EXISTS usuarios (          -- logins do painel
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    usuario TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    nome TEXT NOT NULL DEFAULT '',
+    senha_hash TEXT NOT NULL,
+    papel TEXT NOT NULL DEFAULT 'paciente' CHECK (papel IN ('paciente', 'psicologo')),
+    criado_em TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS espaco (            -- anotações livres (/espaco)
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     criado_em TEXT NOT NULL, data TEXT NOT NULL, texto TEXT NOT NULL
@@ -148,6 +156,41 @@ def get_serie(dias: int = 14):
     return [por_data.get((inicio + timedelta(days=i)).isoformat(),
                          {**vazio, "data": (inicio + timedelta(days=i)).isoformat()})
             for i in range(dias)]
+
+
+# ---------- usuários do painel ----------
+def contar_usuarios() -> int:
+    with conectar() as conn:
+        return conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]
+
+
+def criar_usuario(usuario: str, nome: str, senha_hash: str, papel: str = "paciente") -> int:
+    with conectar() as conn:
+        return conn.execute(
+            "INSERT INTO usuarios (usuario, nome, senha_hash, papel, criado_em) VALUES (?, ?, ?, ?, ?)",
+            (usuario.strip(), nome, senha_hash, papel, _ts())).lastrowid
+
+
+def get_usuario_por_nome(usuario: str):
+    with conectar() as conn:
+        r = conn.execute("SELECT * FROM usuarios WHERE usuario = ?", (usuario.strip(),)).fetchone()
+    return dict(r) if r else None
+
+
+def get_usuario(uid: int):
+    with conectar() as conn:
+        r = conn.execute("SELECT * FROM usuarios WHERE id = ?", (uid,)).fetchone()
+    return dict(r) if r else None
+
+
+def set_senha(uid: int, senha_hash: str):
+    with conectar() as conn:
+        conn.execute("UPDATE usuarios SET senha_hash = ? WHERE id = ?", (senha_hash, uid))
+
+
+def listar_usuarios():
+    with conectar() as conn:
+        return [dict(r) for r in conn.execute("SELECT id, usuario, nome, papel FROM usuarios ORDER BY id")]
 
 
 # ---------- espaço (anotações) ----------

@@ -159,11 +159,14 @@
       <h1>Saúde Mental</h1>
       <p id="periodo">Carregando…</p>
     </div>
-    <div class="toggle" id="toggle">
-      <button data-p="7">7 dias</button><button data-p="14" class="on">14 dias</button><button data-p="30">30 dias</button>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <div class="toggle" id="toggle">
+        <button data-p="7">7 dias</button><button data-p="14" class="on">14 dias</button><button data-p="30">30 dias</button>
+      </div>
+      <button id="sair" onclick="sair()" title="Sair do painel" style="border:1px solid var(--line);background:var(--card);padding:9px 16px;border-radius:999px;font-weight:800;color:var(--muted)">Sair</button>
     </div>
   </header>
-  <p id="erro" hidden>Não foi possível carregar os dados. Confira a chave na URL (?key=...).</p>
+  <p id="erro" hidden>Não foi possível carregar os dados. Tente recarregar a página ou entrar de novo.</p>
 
   <div class="grid">
     <section class="painel s5">
@@ -344,7 +347,16 @@
 
 <script>
 const q = new URLSearchParams(location.search);
-const KEY = q.get("key") || "";
+// fetch que manda para o login quando a sessão expira
+async function api(url, opt) {
+  const r = await fetch(url, opt);
+  if (r.status === 401) { location.href = "/login"; throw new Error("401"); }
+  return r;
+}
+async function sair() {
+  try { await fetch("/api/logout", { method: "POST" }); } catch {}
+  location.href = "/login";
+}
 const DEMO = q.has("demo");
 const C = { estresse: "#f23d55", sono: "#22d3a5", tristeza: "#a63fc0", solidao: "#f47b30", correria: "#ffc233", pressao: "#5aa9ff", ansiedade: "#ff6b9d", raiva: "#ff3b30", medo: "#8e7dff", culpa: "#c9a227", energia: "#22d3a5", motivacao: "#5aa9ff", controle: "#4cd964", produt: "#ffc233", satisf: "#f47b30" };
 const CAMPOS = ["sono_qualidade","leitura_biblia","oracao_manha","estresse_tarde","imprevisto","tristeza_desanimo",
@@ -395,12 +407,11 @@ async function carregar() {
     ];
     return gerarDemo(30);
   }
-  const qs = `?key=${encodeURIComponent(KEY)}`;
   const [rDados, rStreak, rLemb, rEv] = await Promise.all([
-    fetch(`/api/dados${qs}&dias=30`),
-    fetch(`/api/streak${qs}`),
-    fetch(`/api/lembretes${qs}`),
-    fetch(`/api/eventos${qs}&dias=90`)
+    api(`/api/dados?dias=30`),
+    api(`/api/streak`),
+    api(`/api/lembretes`),
+    api(`/api/eventos?dias=90`)
   ]);
   if (!rDados.ok) throw new Error(rDados.status);
   if (rStreak.ok) STREAK = await rStreak.json();
@@ -651,12 +662,12 @@ function renderLembretes() {
     const btns = el("div");
     const bTog = el("button", "lemb-btn", l.ativo ? "Pausar" : "Ativar");
     bTog.onclick = async () => {
-      if (!DEMO) await fetch(`/api/lembretes/${l.id}/toggle?key=${encodeURIComponent(KEY)}`, { method: "POST" });
+      if (!DEMO) await api(`/api/lembretes/${l.id}/toggle`, { method: "POST" });
       l.ativo = l.ativo ? 0 : 1; renderLembretes();
     };
     const bDel = el("button", "lemb-btn lemb-del", "Excluir");
     bDel.onclick = async () => {
-      if (!DEMO) await fetch(`/api/lembretes/${l.id}?key=${encodeURIComponent(KEY)}`, { method: "DELETE" });
+      if (!DEMO) await api(`/api/lembretes/${l.id}`, { method: "DELETE" });
       LEMBRETES = LEMBRETES.filter(x => x.id !== l.id); renderLembretes();
     };
     btns.append(bTog, bDel);
@@ -677,7 +688,7 @@ $("formLemb").addEventListener("submit", async e => {
   if (DEMO) {
     LEMBRETES.push({ id: Date.now(), ativo: 1, ...payload });
   } else {
-    const res = await fetch(`/api/lembretes?key=${encodeURIComponent(KEY)}`, {
+    const res = await api(`/api/lembretes`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
     });
     if (res.ok) {

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Entrar · Saúde Mental</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#1c2740; --card:rgba(255,255,255,.06); --line:rgba(255,255,255,.11); --ink:#f2f5fb; --muted:#9fb0cc;
+          --laranja:#f47b30; --verde:#22d3a5; --vermelho:#f23d55; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:20px; color:var(--ink); background:var(--bg);
+    background-image: radial-gradient(1100px 650px at 8% -8%, #3c4e74 0%, transparent 60%),
+                      radial-gradient(900px 600px at 100% 100%, #2a3358 0%, transparent 60%);
+    font:16px/1.5 "Nunito", system-ui, sans-serif; }
+  .box { width:100%; max-width:380px; background:var(--card); border:1px solid var(--line); border-radius:22px; padding:30px 26px; }
+  .logo { font-size:2.6rem; text-align:center; line-height:1; }
+  h1 { font-family:"Barlow Condensed","Arial Narrow",sans-serif; text-transform:uppercase; letter-spacing:.02em;
+       font-size:2.4rem; text-align:center; margin:8px 0 2px; }
+  p.sub { text-align:center; color:var(--muted); margin:0 0 22px; }
+  label { display:block; font-weight:800; font-size:.85rem; color:var(--muted); margin:14px 0 6px; }
+  input { width:100%; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:rgba(255,255,255,.07);
+          color:var(--ink); font:inherit; outline:none; }
+  input:focus { border-color:var(--laranja); }
+  .senha { position:relative; }
+  .senha input { padding-right:76px; }
+  .ver { position:absolute; right:6px; top:50%; transform:translateY(-50%); border:0; background:none; color:var(--muted);
+         font:inherit; font-weight:800; font-size:.85rem; padding:8px 10px; cursor:pointer; }
+  button.entrar { width:100%; margin-top:22px; padding:13px; border:0; border-radius:999px; background:var(--laranja);
+                  color:#fff; font:inherit; font-weight:800; font-size:1rem; cursor:pointer; transition:.2s; }
+  button.entrar:disabled { opacity:.6; cursor:wait; }
+  #erro { min-height:1.4em; margin:14px 0 0; text-align:center; color:var(--vermelho); font-weight:800; font-size:.92rem; }
+  .rodape { text-align:center; color:var(--muted); font-size:.8rem; margin-top:16px; }
+</style>
+</head>
+<body>
+<main class="box">
+  <div class="logo">🧠</div>
+  <h1>Saúde Mental</h1>
+  <p class="sub">Entre para ver o seu painel</p>
+  <form id="f" autocomplete="on">
+    <label for="u">Usuário</label>
+    <input id="u" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    <label for="s">Senha</label>
+    <div class="senha">
+      <input id="s" name="password" type="password" autocomplete="current-password" required>
+      <button type="button" class="ver" id="ver" aria-label="Mostrar ou ocultar a senha">Mostrar</button>
+    </div>
+    <button class="entrar" id="btn" type="submit">Entrar</button>
+    <p id="erro" role="alert"></p>
+  </form>
+  <p class="rodape">🔒 Seus dados ficam só com você.</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+$("ver").onclick = () => {
+  const mostrar = $("s").type === "password";
+  $("s").type = mostrar ? "text" : "password";
+  $("ver").textContent = mostrar ? "Ocultar" : "Mostrar";
+};
+$("f").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("erro").textContent = ""; $("btn").disabled = true;
+  try {
+    const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ usuario: $("u").value.trim(), senha: $("s").value }) });
+    if (r.ok) { location.href = "/dashboard"; return; }
+    const j = await r.json().catch(() => ({}));
+    $("erro").textContent = j.detail || "Não foi possível entrar.";
+    $("s").value = ""; $("s").focus();
+  } catch { $("erro").textContent = "Sem conexão com o servidor."; }
+  $("btn").disabled = false;
+});
+</script>
+</body>
+</html>

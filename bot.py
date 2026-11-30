@@ -193,9 +193,9 @@ async def cmd_resumo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_dashboard(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not config.PUBLIC_URL:
-        await update.message.reply_text("Defina PUBLIC_URL no .env (ex: https://meuapp.com). Local: http://localhost:8000/dashboard?key=SUA_SENHA")
+        await update.message.reply_text("Defina PUBLIC_URL no .env (ex: https://meuapp.com). Local: http://localhost:8000/login")
         return
-    await update.message.reply_text(f"{config.PUBLIC_URL}/dashboard?key={config.DASHBOARD_KEY}")
+    await update.message.reply_text(f"🔐 Entre com seu usuário e senha:\n{config.PUBLIC_URL}/login")
 
 
 async def cmd_cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE):
