@@ -1,5 +1,7 @@
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
+import gatilho_monitor
 
 import bot
 import config
@@ -27,6 +29,15 @@ def sincronizar_lembretes(sched, tg_bot):
 
 def criar_scheduler(ptb) -> AsyncIOScheduler:
     sched = AsyncIOScheduler(timezone=config.TIMEZONE)
+
+    if config.NEXTDNS_PROFILE_ID and config.NEXTDNS_API_KEY:
+        sched.add_job(
+            gatilho_monitor.checar_gatilhos_nextdns,
+            IntervalTrigger(seconds=config.GATILHO_INTERVALO_SEG),
+            args=[ptb.bot, config.OWNER_CHAT_ID],
+            id="gatilho_nextdns",
+            **OPTS,
+        )
 
     for bloco, hhmm in config.HORARIOS.items():
         h, m = _hm(hhmm)

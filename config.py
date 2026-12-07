@@ -35,3 +35,7 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
 _db = Path(os.getenv("DB_PATH", "data/tracking.db"))
 DB_PATH = _db if _db.is_absolute() else BASE_DIR / _db
+
+NEXTDNS_PROFILE_ID = os.getenv("NEXTDNS_PROFILE_ID", "")
+NEXTDNS_API_KEY = os.getenv("NEXTDNS_API_KEY", "")
+GATILHO_INTERVALO_SEG = int(os.getenv("GATILHO_INTERVALO_SEG", "20"))
