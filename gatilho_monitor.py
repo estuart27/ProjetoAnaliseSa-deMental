@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import random
 import time
@@ -44,11 +43,11 @@ TECNICAS_E_APOIO = [
     ),
 ]
 
-# Estado leve em memória (zera ao reiniciar, sem gravar disco a cada ciclo)
-_ultimo_ts: str | None = None
+# Estado leve em memória
+_vistos: set[str] = set()
 _inicializado: bool = False
 _ultimo_alerta_ss: float = 0.0
-_COOLDOWN_SS = 120.0  # segundos entre alertas de SafeSearch
+_COOLDOWN_SS = 120.0
 
 
 def _classificar_evento(dominio: str, reasons_str: str) -> str | None:
@@ -91,7 +90,7 @@ def _montar_contexto_do_dia() -> str:
                 "Não jogue esse caminho fora agora — não faça isso."
             )
     except Exception as exc:
-        log.debug("Não foi possível consultar streak de pornografia: %s", exc)
+        log.debug("Erro ao consultar streak: %s", exc)
 
     fatores_altos: list[str] = []
     try:
@@ -116,7 +115,7 @@ def _montar_contexto_do_dia() -> str:
         if isinstance(culpa_val, (int, float)) and culpa_val >= 7:
             fatores_altos.append(f"culpa ({int(culpa_val)}/10)")
     except Exception as exc:
-        log.debug("Não foi possível consultar dados do dia: %s", exc)
+        log.debug("Erro ao consultar dia: %s", exc)
 
     if fatores_altos:
         resumo_fatores = ", ".join(fatores_altos)
@@ -148,60 +147,63 @@ def _montar_mensagem_alerta(alertas: list[str]) -> str:
 
 
 async def checar_gatilhos_nextdns(tg_bot, chat_id: int):
-    global _ultimo_ts, _inicializado, _ultimo_alerta_ss
+    global _inicializado, _ultimo_alerta_ss
 
     if not config.NEXTDNS_PROFILE_ID or not config.NEXTDNS_API_KEY or not chat_id:
+        log.warning("NextDNS não configurado (verifique NEXTDNS_PROFILE_ID, NEXTDNS_API_KEY e OWNER_CHAT_ID)")
         return
-
-    params = {"limit": 40}
-    if _ultimo_ts:
-        params["from"] = _ultimo_ts
 
     url = f"https://api.nextdns.io/profiles/{config.NEXTDNS_PROFILE_ID}/logs"
     headers = {"X-Api-Key": config.NEXTDNS_API_KEY}
 
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.get(url, headers=headers, params=params)
+            resp = await client.get(url, headers=headers, params={"limit": 50})
             resp.raise_for_status()
             dados = resp.json().get("data", [])
     except Exception as exc:
         log.warning("Falha ao consultar NextDNS: %s", exc)
         return
 
-    if not dados:
-        _inicializado = True
-        return
-
-    # Na 1ª rodada após subir o app, apenas ancora o timestamp atual
-    if not _inicializado:
-        _ultimo_ts = max(ev.get("timestamp", "") for ev in dados if ev.get("timestamp")) or None
-        _inicializado = True
-        return
-
+    novos = 0
     alertas: list[str] = []
-    maior_ts = _ultimo_ts or ""
 
     for ev in reversed(dados):
         ts = ev.get("timestamp", "")
-        if not ts or (_ultimo_ts and ts <= _ultimo_ts):
-            continue
-        if ts > maior_ts:
-            maior_ts = ts
-
         dominio = (ev.get("domain") or "").lower()
+        status = (ev.get("status") or "").lower()
         reasons_str = str(ev.get("reasons") or []).lower()
+
+        chave = f"{ts}|{dominio}|{status}"
+        if chave in _vistos:
+            continue
+
+        _vistos.add(chave)
+        novos += 1
+
+        if not _inicializado:
+            continue
+
         aviso = _classificar_evento(dominio, reasons_str)
         if aviso:
             if aviso.startswith("⚠️ SafeSearch"):
                 _ultimo_alerta_ss = time.monotonic()
             alertas.append(aviso)
 
-    if maior_ts:
-        _ultimo_ts = maior_ts
+    # Limita o tamanho do set em memória para não crescer indefinidamente
+    if len(_vistos) > 1000:
+        _vistos.clear()
+        for ev in dados:
+            _vistos.add(f"{ev.get('timestamp', '')}|{(ev.get('domain') or '').lower()}|{(ev.get('status') or '').lower()}")
 
-    # Só envia mensagem quando houver gatilho/SafeSearch
+    if not _inicializado:
+        _inicializado = True
+        log.info("Monitor NextDNS inicializado (%d eventos ancorados)", len(dados))
+        return
+
+    log.info("Ciclo NextDNS: %d novos | alertas=%d", novos, len(alertas))
+
     if alertas:
         texto = _montar_mensagem_alerta(alertas)
         await tg_bot.send_message(chat_id=chat_id, text=texto)
-        log.info("NextDNS checado: %d eventos novos", len(dados))
+        log.info("Alerta enviado no Telegram: %s", alertas)
