@@ -115,3 +115,4 @@ async def checar_gatilhos_nextdns(tg_bot, chat_id: int):
             "Respira fundo por 1 minuto. Quer conversar sobre o que está rolando agora?"
         )
         await tg_bot.send_message(chat_id=chat_id, text=texto)
+        log.info("NextDNS checado: %d eventos novos", len(dados))
